@@ -230,12 +230,14 @@ pub(in crate::commands) fn print_service_card(row: &ServiceOutput, show_linked_m
     for volume in &row.volumes {
         print_field("volume:", &format_volume_line(volume));
     }
+    let static_website = is_static_website(row);
     match row.regions.len() {
+        _ if static_website => {}
         0 => {}
         1 => print_field("region:", &format_regions_line(&row.regions)),
         _ => print_field("regions:", &format_regions_line(&row.regions)),
     }
-    if let Some(r) = &row.replicas {
+    if let Some(r) = row.replicas.as_ref().filter(|_| !static_website) {
         if !row.deployment_stopped
             && (r.configured > 1 || r.crashed > 0 || r.running != r.configured)
         {
@@ -286,7 +288,7 @@ pub(in crate::commands) fn service_resource_details(row: &ServiceOutput) -> Vec<
         details.push(url.clone());
     }
 
-    if let Some(r) = &row.replicas {
+    if let Some(r) = row.replicas.as_ref().filter(|_| !is_static_website(row)) {
         if !row.deployment_stopped
             && (r.configured > 1 || r.crashed > 0 || r.running != r.configured)
         {
@@ -305,6 +307,13 @@ pub(in crate::commands) fn format_size_pair(current_mb: f64, size_mb: f64) -> St
     } else {
         format!("{:.0} MB / {:.0} MB", current_mb, size_mb)
     }
+}
+
+/// A Website whose release is served from the edge with no container: its
+/// configured replicas and region describe nothing that runs, so they are not
+/// shown. A Website with a server runs instances and shows them as usual.
+fn is_static_website(row: &ServiceOutput) -> bool {
+    row.kind == Some(ServiceKind::WEBSITE) && row.replicas.as_ref().is_none_or(|r| r.total == 0)
 }
 
 fn kind_label(kind: &ServiceKind) -> Option<&'static str> {
@@ -667,5 +676,58 @@ fn style_status(
         (DeploymentStatus::REMOVING, _) => ("●".dimmed(), "Removing".dimmed()),
         (DeploymentStatus::SKIPPED, _) => ("●".dimmed(), "Skipped".dimmed()),
         (DeploymentStatus::Other(s), _) => ("●".white(), s.clone().white()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(kind: Option<ServiceKind>, running: i64, total: i64) -> ServiceOutput {
+        ServiceOutput {
+            id: "svc".into(),
+            name: "site".into(),
+            kind,
+            is_linked: false,
+            source: None,
+            status: Some(DeploymentStatus::SUCCESS),
+            deployment_stopped: false,
+            deployment_id: Some("dep".into()),
+            latest_deployment: None,
+            url: Some("https://site.up.railway.app".into()),
+            volumes: vec![],
+            regions: vec![],
+            replicas: Some(ReplicasOutput {
+                configured: 1,
+                running,
+                crashed: 0,
+                exited: 0,
+                total,
+            }),
+            volume_migrating: false,
+        }
+    }
+
+    #[test]
+    fn static_website_hides_replicas() {
+        let row = row(Some(ServiceKind::WEBSITE), 0, 0);
+        assert!(is_static_website(&row));
+        assert!(
+            !service_resource_details(&row)
+                .iter()
+                .any(|d| d.contains("running"))
+        );
+    }
+
+    #[test]
+    fn website_with_a_server_and_ordinary_services_keep_replicas() {
+        assert!(!is_static_website(&row(Some(ServiceKind::WEBSITE), 1, 1)));
+        let ordinary = row(None, 0, 0);
+        assert!(!is_static_website(&ordinary));
+        assert!(
+            service_resource_details(&ordinary)
+                .iter()
+                .any(|d| d.contains("0/1 running"))
+        );
     }
 }
