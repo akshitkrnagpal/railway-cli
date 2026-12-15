@@ -140,6 +140,13 @@ impl RailwayMcp {
                 None,
             ));
         }
+        let website = params.website.unwrap_or(false);
+        if website && params.source_image.is_some() {
+            return Err(McpError::invalid_params(
+                "A Website can't be created from a Docker image. Use source_repo, or no source.",
+                None,
+            ));
+        }
 
         let ctx = self
             .resolve_context(params.project_id, params.environment_id)
@@ -177,6 +184,7 @@ impl RailwayMcp {
             source,
             branch,
             variables: None,
+            kind: website.then_some(mutations::service_create::ServiceKind::WEBSITE),
         };
 
         let result = post_graphql::<mutations::ServiceCreate, _>(
@@ -188,8 +196,10 @@ impl RailwayMcp {
         .map_err(|e| McpError::internal_error(format!("Failed to create service: {e}"), None))?;
 
         Ok(CallToolResult::success(vec![Content::text(format!(
-            "Service created: {} (id: {})",
-            result.service_create.name, result.service_create.id
+            "{} created: {} (id: {})",
+            if website { "Website" } else { "Service" },
+            result.service_create.name,
+            result.service_create.id
         ))]))
     }
 

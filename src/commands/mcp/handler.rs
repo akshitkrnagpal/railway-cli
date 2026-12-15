@@ -1580,7 +1580,7 @@ impl RailwayMcp {
     }
 
     #[tool(
-        description = "Create a new service in a Railway project. Optionally connect a GitHub repo or Docker image."
+        description = "Create a new service in a Railway project. Optionally connect a GitHub repo or Docker image. Set website to create a Website (a static site, or a site with a server, served from Railway's edge)."
     )]
     async fn create_service(
         &self,

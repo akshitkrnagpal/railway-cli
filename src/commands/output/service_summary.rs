@@ -15,7 +15,7 @@ use crate::{
     },
     gql::queries::{
         environment_instances::{DeploymentInstanceStatus, DeploymentStatus, VolumeState},
-        project::ProjectProjectServicesEdgesNode,
+        project::{ProjectProjectServicesEdgesNode, ServiceKind},
     },
 };
 
@@ -24,6 +24,8 @@ use crate::{
 pub(in crate::commands) struct ServiceOutput {
     id: String,
     name: String,
+    /// What the service is when it isn't an ordinary service, e.g. `WEBSITE`.
+    kind: Option<ServiceKind>,
     is_linked: bool,
     source: Option<ServiceSourceOutput>,
     status: Option<DeploymentStatus>,
@@ -197,6 +199,7 @@ pub(in crate::commands) fn build_service_output(
         volume_migrating,
         id,
         name: service.name.clone(),
+        kind: service.kind.clone(),
         is_linked,
     }
 }
@@ -208,6 +211,9 @@ pub(in crate::commands) fn print_service_card(row: &ServiceOutput, show_linked_m
         println!("{} {}", row.name.green().bold(), "(linked)".green());
     } else {
         println!("{}", row.name.bold());
+    }
+    if let Some(kind) = row.kind.as_ref().and_then(kind_label) {
+        print_field("type:", &kind);
     }
     print_field("status:", &derived_status_line(row));
     if let Some(source) = &row.source {
@@ -298,6 +304,13 @@ pub(in crate::commands) fn format_size_pair(current_mb: f64, size_mb: f64) -> St
         format!("{:.1} GB / {:.1} GB", current_mb / 1024.0, size_mb / 1024.0)
     } else {
         format!("{:.0} MB / {:.0} MB", current_mb, size_mb)
+    }
+}
+
+fn kind_label(kind: &ServiceKind) -> Option<&'static str> {
+    match kind {
+        ServiceKind::WEBSITE => Some("Website"),
+        ServiceKind::Other(_) => None,
     }
 }
 

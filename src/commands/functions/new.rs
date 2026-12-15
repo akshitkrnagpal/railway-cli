@@ -134,6 +134,7 @@ async fn create_service(
                 repo: None,
             }),
             variables: None,
+            kind: None,
         },
     )
     .await?

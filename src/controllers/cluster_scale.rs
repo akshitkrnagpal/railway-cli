@@ -1096,6 +1096,7 @@ async fn create_clone_service(ctx: &ServiceContext, base_name: &str) -> Result<C
         source: None,
         variables: None,
         branch: None,
+        kind: None,
     };
 
     let result = post_graphql::<mutations::ServiceCreate, _>(

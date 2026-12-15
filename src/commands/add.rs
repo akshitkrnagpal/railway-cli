@@ -24,7 +24,7 @@ use super::*;
 /// Add a service to your project
 #[derive(Parser)]
 #[clap(
-    after_help = "Examples:\n\n  railway add --service api --json\n  railway add --database postgres --json\n  railway add --repo railwayapp/starters --branch main --service web --json\n  railway add --image nginx:latest --service web --json\n\nAutomation notes:\n  Non-interactive runs must pass one of --service, --database, --repo, or --image.\n  Use --json for machine-readable output and read stderr separately for progress or selection echoes."
+    after_help = "Examples:\n\n  railway add --service api --json\n  railway add --database postgres --json\n  railway add --repo railwayapp/starters --branch main --service web --json\n  railway add --image nginx:latest --service web --json\n  railway add --website --service site --json\n  railway add --website --repo owner/site --service site --json\n\nAutomation notes:\n  Non-interactive runs must pass one of --service, --database, --repo, --image, or --website.\n  --website creates a Website: a static site, or a site with a server, served from Railway's edge.\n  Use --json for machine-readable output and read stderr separately for progress or selection echoes."
 )]
 pub struct Args {
     /// The name of the database to add
@@ -53,6 +53,12 @@ pub struct Args {
     /// railway add --service --variables "MY_SPECIAL_ENV_VAR=1" --variables "BACKEND_PORT=3000"
     #[clap(short, long)]
     variables: Vec<Variable>,
+
+    /// Create the service as a Website: a static site, or a site with a
+    /// server, served from Railway's edge. Combine with --repo to build it from
+    /// GitHub, or deploy a directory to it later with `railway up --website`
+    #[clap(long, conflicts_with_all = ["database", "image"])]
+    website: bool,
 
     /// Verbose logging
     #[clap(long, action = clap::ArgAction::Set, num_args = 0..=1, default_missing_value = "true")]
@@ -83,6 +89,13 @@ pub async fn command(args: Args) -> Result<()> {
             branch: args.branch,
             variables: prompt_variables(args.variables)?,
             name: prompt_name(args.service)?,
+            website: args.website,
+        }
+    } else if args.website {
+        fake_select("What do you need?", "Website");
+        CreateKind::Website {
+            name: prompt_name(args.service)?,
+            variables: prompt_variables(args.variables)?,
         }
     } else if args.image.is_some() {
         fake_select("What do you need?", "Docker Image");
@@ -104,7 +117,8 @@ pub async fn command(args: Args) -> Result<()> {
                  --database <type>  Add a database (postgres, mysql, redis, mongo)\n  \
                  --service          Create an empty service\n  \
                  --repo <repo>      Create a service from a GitHub repo\n  \
-                 --image <image>    Create a service from a Docker image"
+                 --image <image>    Create a service from a Docker image\n  \
+                 --website          Create a Website (combine with --repo to build from GitHub)"
             );
         }
         let need = prompt_options("What do you need?", CreateKind::iter().collect())?;
@@ -122,8 +136,13 @@ pub async fn command(args: Args) -> Result<()> {
                     branch: args.branch,
                     variables,
                     name: prompt_name(args.service)?,
+                    website: false,
                 }
             }
+            CreateKind::Website { .. } => CreateKind::Website {
+                name: prompt_name(args.service)?,
+                variables: prompt_variables(args.variables)?,
+            },
             CreateKind::DockerImage { .. } => {
                 let image = prompt_image(args.image)?;
                 let variables = prompt_variables(args.variables)?;
@@ -177,6 +196,7 @@ pub async fn command(args: Args) -> Result<()> {
                 None,
                 Some(image),
                 variables,
+                false,
                 verbose,
                 args.json,
             )
@@ -187,6 +207,7 @@ pub async fn command(args: Args) -> Result<()> {
             branch,
             variables,
             name,
+            website,
         } => {
             create_service(
                 name,
@@ -197,6 +218,23 @@ pub async fn command(args: Args) -> Result<()> {
                 branch,
                 None,
                 variables,
+                website,
+                verbose,
+                args.json,
+            )
+            .await?;
+        }
+        CreateKind::Website { name, variables } => {
+            create_service(
+                name,
+                &linked_project,
+                &client,
+                &mut configs,
+                None,
+                None,
+                None,
+                variables,
+                true,
                 verbose,
                 args.json,
             )
@@ -212,6 +250,7 @@ pub async fn command(args: Args) -> Result<()> {
                 None,
                 None,
                 variables,
+                false,
                 verbose,
                 args.json,
             )
@@ -310,11 +349,14 @@ async fn create_service(
     branch: Option<String>,
     image: Option<String>,
     variables: Variables,
+    website: bool,
     verbose: bool,
     json: bool,
 ) -> Result<(), anyhow::Error> {
-    let spinner = create_spinner_if(!json, "Creating service...".into());
+    let noun = if website { "Website" } else { "service" };
+    let spinner = create_spinner_if(!json, format!("Creating {noun}..."));
     let source = mutations::service_create::ServiceSourceInput { repo, image };
+    let has_repo = source.repo.is_some();
     let branch = if let Some(repo) = &source.repo {
         validate_repo_name(repo)?;
         if verbose {
@@ -331,6 +373,7 @@ async fn create_service(
         source: Some(source),
         variables,
         branch,
+        kind: website.then_some(mutations::service_create::ServiceKind::WEBSITE),
     };
     if verbose {
         eprintln!("creating service");
@@ -340,15 +383,23 @@ async fn create_service(
     configs.link_service(s.service_create.id.clone())?;
     configs.write()?;
     if json {
-        println!(
-            "{}",
-            serde_json::json!({"id": s.service_create.id, "name": s.service_create.name})
-        );
+        let mut output =
+            serde_json::json!({"id": s.service_create.id, "name": s.service_create.name});
+        if website {
+            output["kind"] = serde_json::json!("WEBSITE");
+        }
+        println!("{output}");
     } else if let Some(spinner) = spinner {
         spinner.finish_with_message(format!(
-            "Successfully created the service \"{}\" and linked to it",
+            "Successfully created the {noun} \"{}\" and linked to it",
             s.service_create.name.blue()
         ));
+        if website && !has_repo {
+            println!(
+                "Deploy a directory to it with {}",
+                "railway up --website".bold()
+            );
+        }
     }
     Ok(())
 }
@@ -361,6 +412,12 @@ enum CreateKind {
         branch: Option<String>,
         variables: Variables,
         name: Option<String>,
+        website: bool,
+    },
+    #[strum(to_string = "Website")]
+    Website {
+        name: Option<String>,
+        variables: Variables,
     },
     #[strum(to_string = "Database")]
     Database(Vec<DatabaseType>),
@@ -375,4 +432,24 @@ enum CreateKind {
         name: Option<String>,
         variables: Variables,
     },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Args;
+    use clap::Parser;
+
+    #[test]
+    fn website_parses_alone_and_with_repo() {
+        let args = Args::try_parse_from(["add", "--website", "--service", "site"]).unwrap();
+        assert!(args.website);
+        let args = Args::try_parse_from(["add", "--website", "--repo", "owner/site"]).unwrap();
+        assert!(args.website && args.repo.is_some());
+    }
+
+    #[test]
+    fn website_conflicts_with_image_and_database() {
+        assert!(Args::try_parse_from(["add", "--website", "--image", "nginx"]).is_err());
+        assert!(Args::try_parse_from(["add", "--website", "--database", "postgres"]).is_err());
+    }
 }

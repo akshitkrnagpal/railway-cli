@@ -427,6 +427,10 @@ pub struct CreateServiceParams {
     /// Docker image to use (e.g. "nginx:latest").
     #[serde(default)]
     pub source_image: Option<String>,
+    /// Create the service as a Website: a static site, or a site with a
+    /// server, served from Railway's edge. Can't be combined with source_image.
+    #[serde(default)]
+    pub website: Option<bool>,
 }
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
